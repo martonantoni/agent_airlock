@@ -1,0 +1,19 @@
+{
+  "mcp": {
+    "servers": {
+      "mslearn": {
+        "type": "remote",
+        "url": "http://10.77.77.1:11436/mcp",
+        "oauth": false,
+        "codemode": false
+      },
+      "webdocs": {
+        "type": "remote",
+        "url": "http://10.77.77.1:11437/mcp",
+        "oauth": false,
+        "codemode": false,
+        "protocol": "legacy"
+      }
+    }
+  }
+}
