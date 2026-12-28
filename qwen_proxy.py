@@ -1,4 +1,4 @@
-"""Small, local-only QwenDev inference gateway. Run as a non-admin on DRAGON."""
+"""Small, local-only Agent Airlock inference gateway. Run as a non-admin on the host."""
 import http.client
 import json
 import socket
@@ -133,7 +133,7 @@ class Gateway(HTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
-    server_version = "QwenDevGateway/1"
+    server_version = "AgentAirlockGateway/1"
     sys_version = ""
 
     def log_message(self, fmt, *args):
@@ -281,7 +281,7 @@ def main():
             if MANAGED:
                 emit("ready")
             else:
-                print(f"Qwen gateway on http://{BIND}:{PORT}/v1", flush=True)
+                print(f"Agent Airlock gateway on http://{BIND}:{PORT}/v1", flush=True)
                 print(f"Allowed client: {CLIENT}; model: {MODEL}", flush=True)
                 print("Ctrl+C to stop.", flush=True)
             server.serve_forever()

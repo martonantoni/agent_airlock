@@ -1,4 +1,4 @@
-"""Appearance, preferences and managed local inference process for Qwen Console."""
+"""Appearance, preferences and managed local inference process for Agent Airlock."""
 import json
 import os
 from pathlib import Path
@@ -236,7 +236,7 @@ class ProxyPanel:
         if event=="ready":
             self.set_state("Idle");self.add_log("Listening on restricted VM interface")
         elif event=="bind_failed":
-            self.set_state("Bind failed");self.add_log("Cannot bind: check QwenNet or stop the old proxy")
+            self.set_state("Bind failed");self.add_log("Cannot bind: check the host virtual network or stop the old proxy")
         elif event=="discovery":
             self.add_log("Model discovery")
         elif event=="rejected":

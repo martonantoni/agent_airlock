@@ -143,7 +143,7 @@ class DocumentationPanel:
                 if kind=="ready":
                     self.states[k].set("Listening");self.add(k,"Listening")
                 elif kind=="bind_failed":
-                    self.states[k].set("Bind failed");self.add(k,"Failed to bind; check QwenNet or port")
+                    self.states[k].set("Bind failed");self.add(k,"Failed to bind; check the host virtual network or port")
                 elif kind=="request":
                     self.active[k].add(event.get("rid"))
                     self.add(k,event.get("detail","Request"),event.get("query",""))

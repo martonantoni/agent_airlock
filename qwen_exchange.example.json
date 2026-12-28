@@ -1,0 +1,19 @@
+{
+  "vm": "AgentDev",
+  "show_worker_console": false,
+  "projects": {
+    "ExampleProject": {
+      "host": "C:\\projects\\ExampleProject",
+      "guest": "C:\\projects\\ExampleProject",
+      "exclude": [
+        ".git",
+        ".vs/",
+        "build/",
+        "out/",
+        "*.obj",
+        "*.pdb",
+        "*.ilk"
+      ]
+    }
+  }
+}

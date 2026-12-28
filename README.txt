@@ -1,22 +1,56 @@
-Qwen Development Console — version 0.5
-================================
+Agent Airlock — version 0.6
+==========================
 
-Run on DRAGON, not inside QwenDev. Python 3.12 and Tkinter only.
-No third-party packages, no guest Python, no shared drive.
-Documentation access requires two additional restricted host/VM network rules.
+A host-side console for isolated AI coding agents: review and synchronize
+project files with a Windows Hyper-V VM, route local inference through a
+restricted gateway, and selectively permit online technical documentation.
 
-1. Extract the ZIP to a folder on DRAGON (e.g. your user folder).
-   Updating from an earlier version? Close the app AND stop the manually
-   running proxy (Ctrl+C in its original terminal). Copy these five Python
-   files from the ZIP into the existing application folder:
-       qwen_exchange.py, qwen_console_ui.py, qwen_proxy.py,
-       qwen_docs_proxy.py, qwen_docs_ui.py
-   Keep your existing qwen_exchange.json with your project profiles.
-   The new console starts and stops its own proxy; do not launch a second
-   proxy manually.
-2. Edit qwen_exchange.json. The Ready profile assumes:
-     E:\projects\Ready <-> C:\projects\Ready
-   Review the default exclusions and adjust them for your project.
+Requirements: Windows Hyper-V host and Windows guest (PowerShell Direct),
+Python 3.12+ with Tkinter on the host. No third-party Python packages,
+guest Python, shared host drive or guest Internet connection is required.
+For inference, run Ollama on the host and a compatible agent on the guest
+(e.g. OpenCode v2.6.7). The guest needs its own build/test tools.
+
+Setup assumptions
+-----------------
+HOST means the Windows machine running Agent Airlock, not the VM.
+The following names and addresses are examples, not required PC names:
+  VM name: AgentDev        (set "vm" in the project configuration)
+  Internal switch: AirlockNet
+  VM adapter: Development
+  HOST IP: 10.77.77.1/24   VM IP: 10.77.77.2/24
+  Ollama: 127.0.0.1:11434 on HOST
+  VM-accessible gateway ports: 11435 (inference), 11436 (Learn),
+  11437 (web documentation).
+Use an isolated internal Hyper-V switch, not an external switch or NAT.
+Leave the guest's default gateway and DNS empty on the Development
+adapter. Apply default-deny inbound/outbound Hyper-V extended ACLs to
+that adapter, with only stateful outbound TCP allows to the three listed
+HOST ports (higher weight than the deny rules). Scope the HOST Windows
+Firewall inbound exceptions to these ports, HOST and VM addresses and
+the internal vEthernet interface. Do not enable forwarding or NAT.
+If using a separate maintenance adapter for installs, disconnect it at
+the hypervisor before starting the agent. Verify both the allow and deny
+cases from the guest. The app does not configure the VM or network for you.
+
+The addresses, port numbers and inference model are currently constants in
+qwen_proxy.py (documentation ports in qwen_docs_proxy.py). The default
+model is qwen3.6:35b. For another compatible local Ollama model or isolated
+subnet, adjust the constants, matching firewall/ACL rules and the agent's
+provider/MCP URLs together, then restart the app. Keep the upstream on
+loopback and the listeners on the internal switch IP only.
+
+Quick start
+-----------
+1. Clone the repository to a trusted local folder on HOST, outside any
+   guest-synchronized project. Updating from an earlier version? Close
+   Agent Airlock and any manually running proxy, then update the source
+   files; retain your existing qwen_exchange.json. The application manages
+   its own proxy processes.
+2. Copy qwen_exchange.example.json to qwen_exchange.json and edit the VM
+   name, host/guest project paths and independent exclusion rules.
+   The example assumes C:\projects\ExampleProject on both sides.
+   Your actual project configuration is ignored by Git; do not commit it.
 3. From a normal (NOT elevated) PowerShell in that folder:
      python qwen_exchange.py
 4. Select a project and click Compare. The two sides are compared by SHA-256,
@@ -25,7 +59,11 @@ Documentation access requires two additional restricted host/VM network rules.
    Subsequent transfers reuse the same elevated worker and PowerShell session.
    Closing the app closes the worker and session; a VM restart may trigger
    a new guest login. No credentials are saved on disk.
-   Give ONLY VM credentials, not your DRAGON account password.
+   Give ONLY VM credentials, not your HOST account password.
+   The worker console is hidden by default. Windows PowerShell 5.1 still
+   presents its native credential dialog; UAC is also still visible. If
+   your system is configured for console-based credential prompting, set
+   "show_worker_console": true in your local JSON and restart Agent Airlock.
 
 5. Review the list:
      →   Host to VM
@@ -72,6 +110,21 @@ your user folder's QwenExchange/console_settings.json; the project JSON
 does not need to be changed. Native Windows dialogs/title bar may use the
 system appearance.
 
+A permanent hardware strip above the tabs samples the HOST once per second
+in a background thread. CPU uses Windows system-time counters and RAM
+uses physical memory status (used/total in GiB). GPU uses Windows WDDM
+engine counters across all processes: the busiest engine (across adapters)
+is reported, with per-process utilization combined for the same engine.
+Dedicated GPU memory is the total used across adapters, not shared system
+RAM, and is displayed in GiB without a capacity estimate. A dash means a
+counter is unavailable or warming up, not zero utilization. GPU telemetry
+depends on driver/counter support; readings are approximate and may differ
+from Task Manager. No vendor tools or extra packages are required.
+
+For compatibility, the previous QwenExchange state, backup and preferences
+directory, project configuration filename and Python entry point remain
+unchanged. This avoids losing synchronization history during an upgrade.
+
 The Proxy monitor tab shows chat activity, elapsed time, time to first
 streamed token when detected, the last completion token count and estimated
 generation speed when Ollama returns usage data, and an event log. A dash
@@ -86,17 +139,18 @@ starts with the application. Start/Stop/Restart controls are available.
 Stopping or closing interrupts an in-flight inference request; Ollama
 itself remains running. A parent-only stdin pipe ensures the child exits
 if its parent is closed unexpectedly. The console never kills another
-proxy that it did not launch. If binding fails, check that QwenNet is
+proxy that it did not launch. If binding fails, check that the internal virtual switch is
 available and that a manually started proxy is not still using the port.
 
-The listening address, permitted guest IP, model and allowed API endpoints
-are unchanged. Existing Hyper-V ACLs, firewall rules and Ollama settings
-must remain in place. Only add the two documentation port exceptions. The proxy uses its original single-request gateway;
+The gateway accepts requests only from the configured guest address and
+fixed inference model. Existing Hyper-V ACLs, firewall rules and Ollama
+loopback settings must remain in place. The inference proxy is a
+single-request gateway;
 there is no new VM-reachable management endpoint. An idle gateway does
 not prove OpenCode is idle (it may be compiling/testing).
 
-Documentation gateways (new in 0.5)
-------------------------------------
+Documentation gateways
+----------------------
 The Documentation tab manages two separate non-admin child processes:
   10.77.77.1:11436/mcp  Microsoft Learn remote MCP reverse proxy
   10.77.77.1:11437/mcp  Local read-only web documentation MCP
@@ -142,14 +196,15 @@ The implementation is not a hardened public-facing proxy. Do not bind it
 to a LAN interface, grant broad firewall access, or enable IP forwarding.
 
 Setup with OpenCode v2.6.7:
-1. Close OpenCode and the old console, replace the five Python files, then
-   launch the new console normally. Check all three listeners are running.
-2. On DRAGON, add narrow inbound TCP firewall rules covering 11436/11437,
-   local address 10.77.77.1, remote address 10.77.77.2, QwenNet interface.
+1. Start Ollama on HOST and configure the guest agent to use the inference
+   base URL http://10.77.77.1:11435/v1 with the selected model. Start the
+   console normally and check all three listeners are running.
+2. On HOST, add narrow inbound TCP firewall rules covering 11436/11437,
+   local address 10.77.77.1, remote address 10.77.77.2, and the HOST internal vEthernet interface.
    Add matching guest outbound Hyper-V extended ACL allows on the
    Development adapter, at higher precedence than its existing block.
    Inspect the existing ACL weights and directions before changing them.
-   Do not relax any other network rules or connect Maintenance.
+   Do not relax any other network rules or connect a maintenance adapter.
 3. In the VM, merge the included opencode_mcp_snippet.json into your existing
    OpenCode configuration (NOT qwen_exchange.json). Keep the Ollama
    provider and other settings. V2 uses mcp.servers. Start a new OpenCode
@@ -161,7 +216,7 @@ Setup with OpenCode v2.6.7:
    Check the Documentation tab log. Test a non-whitelisted URL and a
    localhost URL; both must be rejected.
 5. Verify the VM still cannot reach the wider Internet, LAN or host
-   services outside the intended gateway ports. Keep Maintenance detached
+   services outside the intended gateway ports. Keep the maintenance adapter detached
    whenever the agent is running.
 
 Exclusions
@@ -211,7 +266,7 @@ Guest files can change while packing: stop the agent before transferring
 for a consistent result. Do not automatically execute imported code,
 scripts or binaries. Review changes, including build scripts.
 Keep source backups/version control; this tool does not replace Git.
-Never enable shared host drives or guest Internet for this tool.
+Never enable shared host drives or guest Internet while the agent is running.
 
 Testing
 -------
@@ -227,8 +282,9 @@ metrics parsing and parent-pipe shutdown.
 Documentation tests cover hostname/IP validation, DNS pinning, redirect
 validation, bounded reads, RPC validation, local MCP negotiation, limits,
 fixed upstream destination and concurrent SSE handling.
-The Python core and loopback proxies were tested under Linux; the updated
-Tkinter UI, Windows lifecycle and Hyper-V transfer have not been tested
-on DRAGON. Live Microsoft Learn and OpenCode interoperability require
-verification on your VM.
+Hardware tests cover CPU deltas, GPU engine aggregation, dedicated adapter
+memory, and unavailable/invalid samples. The Python core and loopback
+proxies were tested under Linux. The updated Windows telemetry, GUI and
+hidden elevated worker require verification on a Windows HOST. Recheck
+all gateway connections and the deny-all isolation after installation.
 Start with a disposable project before using your real repository.

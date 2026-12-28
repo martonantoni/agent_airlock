@@ -146,7 +146,7 @@ class PinnedHTTPS(http.client.HTTPSConnection):
 def https_request(host,path,method="GET",body=None,headers=None):
     conn=PinnedHTTPS(host,443,timeout=TIMEOUT,context=TLS)
     # Do not use global proxy environment variables, cookies, or browser credentials.
-    base={"Accept-Encoding":"identity","User-Agent":"QwenDev-Documentation/0.5",
+    base={"Accept-Encoding":"identity","User-Agent":"AgentAirlock-Documentation/0.6",
           "Connection":"close"}
     base.update(headers or {})
     try:
@@ -316,7 +316,7 @@ class Gateway(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version="HTTP/1.0"
-    server_version="QwenDevDocs/0.5"
+    server_version="AgentAirlockDocs/0.6"
     sys_version=""
     def log_message(self,*a):pass
     def send_data(self,status,data=b"",mime="application/json",headers=None):
@@ -467,7 +467,7 @@ class Handler(BaseHTTPRequestHandler):
             version=msg.get("params",{}).get("protocolVersion")
             if version not in LEGACY_VERSIONS:version="2025-11-25"
             self.rpc(msg,{"protocolVersion":version,"capabilities":{"tools":{}},
-                          "serverInfo":{"name":"qwen-documentation","version":"0.5"}})
+                          "serverInfo":{"name":"qwen-documentation","version":"0.6"}})
         elif method in ("notifications/initialized","notifications/cancelled"):
             self.send_data(202);return 202,0
         elif method=="ping":self.rpc(msg,{})

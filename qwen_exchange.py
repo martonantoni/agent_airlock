@@ -1,4 +1,4 @@
-"""Host-side QwenDev file exchange. Python 3.12+, Windows, standard library only."""
+"""Agent Airlock host-side file exchange. Python 3.12+, Windows, standard library only."""
 import ctypes
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -19,6 +19,7 @@ from tkinter import ttk, messagebox
 import zipfile
 from qwen_console_ui import ProxyPanel, apply_theme, load_settings, save_settings
 from qwen_docs_ui import DocumentationPanel
+from airlock_hardware import HardwareMonitor
 
 HERE = Path(__file__).resolve().parent
 CONFIG = HERE / "qwen_exchange.json"
@@ -394,7 +395,7 @@ function Ensure-Session {
             $script:session=$null
         }
     }
-    $cred=Get-Credential -Message 'Enter the QwenDev guest account credentials (not host credentials)'
+    $cred=Get-Credential -Message 'Enter the VM guest account credentials (not host credentials)'
     if (!$cred) {throw 'Credential prompt cancelled'}
     $script:session=New-PSSession -VMName $vm -Credential $cred -ErrorAction Stop
 }
@@ -485,7 +486,7 @@ try {
         Remove-Item -LiteralPath $local -Force
     }
 } catch {
-    Write-Host ('Qwen exchange worker stopped: '+$_.Exception.Message) -ForegroundColor Red
+    Write-Host ('Agent Airlock worker stopped: '+$_.Exception.Message) -ForegroundColor Red
 } finally {
     if ($session) {Remove-PSSession $session -ErrorAction SilentlyContinue}
     if ($pipe) {$pipe.Dispose()}
@@ -531,7 +532,8 @@ class TransferError(RuntimeError):
     """A transfer failed but the worker's request channel remains usable."""
 
 class PersistentTransfer:
-    def __init__(self):
+    def __init__(self, show_console=False):
+        self.show_console = show_console
         self.pipe = None
         self.launcher = None
         self.vm = None
@@ -558,10 +560,11 @@ class PersistentTransfer:
         encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
         if len(encoded) > 29000:
             raise ValueError("Worker command too long")
+        window_style = "Normal" if self.show_console else "Hidden"
         launch = (
             "$ErrorActionPreference='Stop'; "
             "$p=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') "
-            f"-Verb RunAs -ArgumentList '-NoProfile -EncodedCommand {encoded}' -Wait -PassThru; exit $p.ExitCode"
+            f"-Verb RunAs -WindowStyle {window_style} -ArgumentList '-NoProfile -EncodedCommand {encoded}' -Wait -PassThru; exit $p.ExitCode"
         )
         self.launcher = subprocess.Popen(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", launch],
@@ -852,16 +855,18 @@ def fmt_date(meta):
 class App:
     def __init__(self, win):
         self.win=win
+        if not CONFIG.exists():
+            raise FileNotFoundError("Copy qwen_exchange.example.json to qwen_exchange.json and edit your VM and project paths first.")
         self.config=json.loads(CONFIG.read_text(encoding="utf-8-sig"))
         self.project=tk.StringVar(value=next(iter(self.config["projects"])))
         self.info=tk.StringVar(value="Compare to scan the two project folders.")
         self.rows={}
         self.review=None
         self.busy=False
-        self.worker=PersistentTransfer()
+        self.worker=PersistentTransfer(self.config.get("show_worker_console", False) is True)
         self.filters={d:tk.BooleanVar(value=d!="=") for d in ("→","←","=","≠")}
         self.win.protocol("WM_DELETE_WINDOW",self.on_close)
-        win.title("Qwen Development Console 0.5")
+        win.title("Agent Airlock 0.6")
         win.geometry("1320x740")
         win.minsize(800,520)
         self.settings=load_settings()
@@ -869,11 +874,13 @@ class App:
         self.diff_windows=[]
         self.proxy_status=tk.StringVar(value="Proxy: Stopped")
         chrome=ttk.Frame(win,padding=(12,8));chrome.pack(fill="x")
-        ttk.Label(chrome,text="Qwen Development Console",font=("Segoe UI",13,"bold")).pack(side="left")
+        ttk.Label(chrome,text="Agent Airlock",font=("Segoe UI",13,"bold")).pack(side="left")
         self.theme_button=ttk.Button(chrome,command=self.toggle_theme)
         self.theme_button.pack(side="right",padx=(10,0))
         self.theme_button.configure(text="Light mode" if self.settings["theme"]=="dark" else "Dark mode")
         ttk.Label(chrome,textvariable=self.proxy_status,style="Status.TLabel").pack(side="right")
+        hardware=ttk.Frame(win,padding=(12,0,12,8));hardware.pack(fill="x")
+        self.hardware=HardwareMonitor(win,hardware)
         tabs=ttk.Notebook(win);tabs.pack(fill="both",expand=True,padx=8,pady=(0,8))
         sync=ttk.Frame(tabs);tabs.add(sync,text="File synchronization")
         proxy=ttk.Frame(tabs);tabs.add(proxy,text="Proxy monitor")
@@ -950,6 +957,7 @@ class App:
         if self.busy:
             messagebox.showinfo("Transfer running","Wait for the current operation to finish before closing.")
             return
+        self.hardware.close()
         self.docs.close()
         self.proxy.close()
         self.worker.close()
@@ -960,7 +968,7 @@ class App:
         self.review=None;self.rows.clear()
         if self.tree.get_children():self.tree.delete(*self.tree.get_children())
         p=self.config["projects"][self.project.get()]
-        self.host_label.configure(text="DRAGON: "+p["host"])
+        self.host_label.configure(text="Host: "+p["host"])
         self.guest_label.configure(text=self.config["vm"]+": "+p["guest"])
         self.count.configure(text="0 files")
         self.info.set("Compare to scan both folders.")
@@ -970,6 +978,7 @@ class App:
             for p in c["projects"].values():rules(p["exclude"])
             if not c["projects"]:raise ValueError("No project profiles")
             self.clear();self.config=c
+            self.worker.show_console=c.get("show_worker_console", False) is True
             self.combo.configure(values=list(c["projects"]))
             if self.project.get() not in c["projects"]:self.project.set(next(iter(c["projects"])))
             self.clear()
@@ -1152,5 +1161,5 @@ if __name__=="__main__":
     window=tk.Tk()
     try:App(window)
     except Exception as e:
-        messagebox.showerror("Qwen Development Console",str(e));window.destroy();raise SystemExit(1)
+        messagebox.showerror("Agent Airlock",str(e));window.destroy();raise SystemExit(1)
     window.mainloop()
