@@ -1,0 +1,23 @@
+{
+  "network": {
+    "host_ip": "10.77.77.1",
+    "guest_ip": "10.77.77.2",
+    "inference_port": 11435,
+    "learn_port": 11436,
+    "web_port": 11437,
+    "ollama_port": 11434,
+    "model": "qwen3.6:35b"
+  },
+  "documentation": {
+    "hosts": [
+      "cppreference.com",
+      "en.cppreference.com",
+      "www.cppreference.com",
+      "learn.microsoft.com",
+      "cmake.org"
+    ],
+    "rate": 10,
+    "request_kib": 8,
+    "response_kib": 512
+  }
+}

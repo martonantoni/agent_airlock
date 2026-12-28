@@ -72,7 +72,7 @@ class ProxyTests(unittest.TestCase):
             finally:
                 gateway.shutdown();gateway.server_close()
     def test_managed_child_exits_on_parent_pipe_close(self):
-        code='import sys,inference_proxy as p; p.BIND="127.0.0.1"; p.PORT=0; sys.argv.append("--managed"); p.main()'
+        code='import sys,inference_proxy as p; p.BIND="127.0.0.1"; p.PORT=0; p.run_server(True)'
         p=subprocess.Popen([sys.executable,"-u","-c",code],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         try:
             self.assertEqual(json.loads(p.stdout.readline())["event"],"ready")

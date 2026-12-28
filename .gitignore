@@ -1,4 +1,8 @@
-# Local project paths and settings
+# Private local configuration, including legacy upgrade source
 /qwen_exchange.json
+/config/*
+!/config/*.example.json
+# Synchronization history, backup copies and migration state
+/data/
 __pycache__/
 *.py[cod]

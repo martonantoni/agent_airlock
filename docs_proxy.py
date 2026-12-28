@@ -19,13 +19,12 @@ import uuid
 from html.parser import HTMLParser
 from urllib.parse import urlsplit, urljoin, quote
 
-from inference_proxy import BIND, CLIENT
+from airlock_config import (DEFAULT_NETWORK, DEFAULT_HOSTS, DEFAULT_DOCS as DEFAULTS,
+                            Refused, hostname, validate_documentation as settings, validate_network)
 
-PORTS = {"learn": 11436, "web": 11437}
+PORTS = {"learn": DEFAULT_NETWORK["learn_port"], "web": DEFAULT_NETWORK["web_port"]}
+CLIENT = DEFAULT_NETWORK["guest_ip"]
 LEARN_URL = "https://learn.microsoft.com/api/mcp"
-DEFAULT_HOSTS = ["cppreference.com", "en.cppreference.com", "www.cppreference.com",
-                 "learn.microsoft.com", "cmake.org"]
-DEFAULTS = {"hosts": DEFAULT_HOSTS, "rate": 10, "request_kib": 8, "response_kib": 512}
 MAX_URL = 2048
 MAX_TEXT = 18000
 MAX_QUERY = 500
@@ -40,11 +39,6 @@ LIFECYCLE = {"initialize", "notifications/initialized", "notifications/cancelled
 EVENT_LOCK = threading.Lock()
 MANAGED = False
 
-class Refused(ValueError):
-    def __init__(self, message, status=400):
-        super().__init__(message)
-        self.status = status
-
 def emit(event, **fields):
     if MANAGED:
         try:
@@ -52,38 +46,6 @@ def emit(event, **fields):
                 print(json.dumps({"event": event, **fields}, ensure_ascii=True), flush=True)
         except (OSError, ValueError):
             pass
-
-def hostname(value):
-    if not isinstance(value, str) or not value.isascii():
-        raise Refused("Host must be an ASCII DNS name")
-    value = value.lower()
-    if len(value)>253 or "." not in value or value.endswith((".", ".localhost", ".local")):
-        raise Refused("Only explicit public DNS hostnames are supported")
-    labels = value.split(".")
-    if any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", l) for l in labels):
-        raise Refused("Invalid hostname")
-    if not re.match(r"[a-z]", labels[-1]):
-        raise Refused("IP literals are forbidden")
-    try:
-        socket.inet_aton(value)
-    except OSError:
-        return value
-    raise Refused("IP literals are forbidden")
-
-def settings(raw):
-    if not isinstance(raw, dict):
-        raise Refused("Settings must be an object")
-    result = DEFAULTS.copy()
-    h = raw.get("hosts", DEFAULT_HOSTS)
-    if not isinstance(h, list) or not 1<=len(h)<=50:
-        raise Refused("Enter 1–50 exact hostnames")
-    result["hosts"] = sorted(set(hostname(v.strip()) if isinstance(v,str) else hostname(v) for v in h))
-    for key,lo,hi in (("rate",1,60),("request_kib",1,32),("response_kib",16,2048)):
-        value=raw.get(key,DEFAULTS[key])
-        if type(value) is not int or not lo<=value<=hi:
-            raise Refused(f"{key} must be {lo}–{hi}")
-        result[key]=value
-    return result
 
 def validate_url(url, hosts):
     if not isinstance(url,str) or not 0<len(url)<=MAX_URL:
@@ -146,7 +108,7 @@ class PinnedHTTPS(http.client.HTTPSConnection):
 def https_request(host,path,method="GET",body=None,headers=None):
     conn=PinnedHTTPS(host,443,timeout=TIMEOUT,context=TLS)
     # Do not use global proxy environment variables, cookies, or browser credentials.
-    base={"Accept-Encoding":"identity","User-Agent":"AgentAirlock-Documentation/0.6",
+    base={"Accept-Encoding":"identity","User-Agent":"AgentAirlock-Documentation/0.7",
           "Connection":"close"}
     base.update(headers or {})
     try:
@@ -316,7 +278,7 @@ class Gateway(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version="HTTP/1.0"
-    server_version="AgentAirlockDocs/0.6"
+    server_version="AgentAirlockDocs/0.7"
     sys_version=""
     def log_message(self,*a):pass
     def send_data(self,status,data=b"",mime="application/json",headers=None):
@@ -467,7 +429,7 @@ class Handler(BaseHTTPRequestHandler):
             version=msg.get("params",{}).get("protocolVersion")
             if version not in LEGACY_VERSIONS:version="2025-11-25"
             self.rpc(msg,{"protocolVersion":version,"capabilities":{"tools":{}},
-                          "serverInfo":{"name":"qwen-documentation","version":"0.6"}})
+                          "serverInfo":{"name":"qwen-documentation","version":"0.7"}})
         elif method in ("notifications/initialized","notifications/cancelled"):
             self.send_data(202);return 202,0
         elif method=="ping":self.rpc(msg,{})
@@ -488,21 +450,27 @@ class Handler(BaseHTTPRequestHandler):
         else:self.rpc(msg,error=(-32601,"Method not found"))
         return 200,0
 
-def main():
+def main(argv=None):
     global MANAGED
     p=argparse.ArgumentParser()
     p.add_argument("--managed",action="store_true",required=True)
     p.add_argument("--service",choices=PORTS,required=True)
     p.add_argument("--settings",required=True)
-    args=p.parse_args()
+    p.add_argument("--network",required=True)
+    args=p.parse_args(argv)
     MANAGED=True
     def watch_parent():
         try:sys.stdin.buffer.read()
         finally:os._exit(0)
-    threading.Thread(target=watch_parent,daemon=True).start()
     try:
         cfg=settings(json.loads(args.settings))
-        with Gateway((BIND,PORTS[args.service]),args.service,cfg) as server:
+        n=validate_network(json.loads(args.network))
+    except (ValueError, OSError):
+        emit("config_failed")
+        return
+    threading.Thread(target=watch_parent,daemon=True).start()
+    try:
+        with Gateway((n["host_ip"],n[args.service+"_port"]),args.service,cfg,client=n["guest_ip"]) as server:
             emit("ready")
             server.serve_forever()
     except (OSError,ValueError):

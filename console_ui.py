@@ -1,6 +1,5 @@
 """Appearance, preferences and managed local inference process for Agent Airlock."""
 import json
-import os
 from pathlib import Path
 import queue
 import socket
@@ -11,10 +10,7 @@ import time
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-from inference_proxy import BIND, PORT, CLIENT, MODEL, UPSTREAM, UPSTREAM_PORT
-
-SETTINGS = Path.home() / "QwenExchange" / "console_settings.json"
-DEFAULTS = {"theme": "dark", "proxy_autostart": True}
+from airlock_config import UPSTREAM
 PALETTES = {
     "dark": dict(bg="#22252a", panel="#2b2f36", field="#1b1e23", fg="#e1e5eb",
                  muted="#9ba5b3", border="#444a54", selection="#345477",
@@ -23,23 +19,6 @@ PALETTES = {
                   muted="#616a76", border="#c6ced8", selection="#c5dcf7",
                   green="#14783b", blue="#1859a5", orange="#a34a08"),
 }
-
-def load_settings():
-    result=DEFAULTS.copy()
-    try:
-        raw=json.loads(SETTINGS.read_text(encoding="utf-8"))
-        if raw.get("theme") in PALETTES:result["theme"]=raw["theme"]
-        if isinstance(raw.get("proxy_autostart"),bool):result["proxy_autostart"]=raw["proxy_autostart"]
-        if isinstance(raw.get("documentation"),dict):result["documentation"]=raw["documentation"]
-    except (OSError,ValueError,AttributeError):
-        pass
-    return result
-
-def save_settings(settings):
-    SETTINGS.parent.mkdir(parents=True,exist_ok=True)
-    tmp=SETTINGS.with_suffix(".tmp")
-    tmp.write_text(json.dumps(settings,indent=2),encoding="utf-8")
-    os.replace(tmp,SETTINGS)
 
 def apply_theme(win, theme):
     p=PALETTES[theme]
@@ -128,11 +107,12 @@ class ProxyProcess:
                 p.kill();p.wait(timeout=1)
 
 class ProxyPanel:
-    def __init__(self, win, frame, status, settings, save):
+    def __init__(self, win, frame, status, settings, save, network):
         self.win=win
         self.frame=frame
         self.status=status
         self.settings=settings
+        self.network=network
         self.save=save
         self.process=ProxyProcess()
         self.state="Stopped"
@@ -153,7 +133,7 @@ class ProxyPanel:
         ttk.Button(top,text="Stop",command=self.stop).pack(side="right",padx=3)
         ttk.Button(top,text="Restart",command=self.restart).pack(side="right",padx=3)
         details=ttk.Frame(frame,padding=(15,3));details.pack(fill="x")
-        ttk.Label(details,text=f"{MODEL}  ·  {BIND}:{PORT}  ·  Allowed VM: {CLIENT}",
+        ttk.Label(details,text=f"{network['model']}  ·  {network['host_ip']}:{network['inference_port']}  ·  Allowed VM: {network['guest_ip']}",
                   style="Muted.TLabel").pack(side="left")
         ttk.Checkbutton(details,text="Start proxy with console",variable=self.autostart,
                         command=self.set_autostart).pack(side="right")
@@ -206,7 +186,7 @@ class ProxyPanel:
     def start(self):
         if self.closed:return
         try:
-            if self.process.start():
+            if self.process.start(("--network",json.dumps(self.network))):
                 self.started=None;self.exit_seen=False
                 self.set_state("Starting")
                 self.add_log("Starting restricted proxy")
@@ -235,6 +215,8 @@ class ProxyPanel:
         event=e.get("event")
         if event=="ready":
             self.set_state("Idle");self.add_log("Listening on restricted VM interface")
+        elif event=="config_failed":
+            self.set_state("Config failed");self.add_log("Gateway configuration rejected")
         elif event=="bind_failed":
             self.set_state("Bind failed");self.add_log("Cannot bind: check the host virtual network or stop the old proxy")
         elif event=="discovery":
@@ -277,7 +259,7 @@ class ProxyPanel:
         if p is not None and p.poll() is not None and not self.exit_seen:
             self.exit_seen=True
             self.started=None
-            if self.state!="Bind failed":
+            if self.state not in ("Bind failed","Config failed"):
                 self.set_state("Exited");self.add_log("Proxy exited; check address or port")
         now=time.monotonic()
         if self.started is not None:self.metrics["elapsed"].set(f"{now-self.started:.1f} s")
@@ -286,7 +268,7 @@ class ProxyPanel:
             self.next_probe=now+5
             def check():
                 try:
-                    with socket.create_connection((UPSTREAM,UPSTREAM_PORT),timeout=0.6):pass
+                    with socket.create_connection((UPSTREAM,self.network["ollama_port"]),timeout=0.6):pass
                     value="Reachable"
                 except OSError:value="Unavailable"
                 self.probe.put(value)

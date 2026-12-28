@@ -5,28 +5,27 @@ import time
 import tkinter as tk
 from tkinter import ttk,messagebox
 from console_ui import ProxyProcess
-from docs_proxy import settings as validate_settings, DEFAULTS, PORTS, BIND
+from airlock_config import validate_documentation as validate_settings
+
+SERVICES = ("learn", "web")
 
 class DocumentationPanel:
-    def __init__(self,win,frame,prefs,save):
+    def __init__(self,win,frame,prefs,save,gateways,save_documentation):
         self.win=win
         self.prefs=prefs
         self.save=save
         self.closed=False
-        raw=prefs.get("documentation",{})
-        try:
-            self.cfg=validate_settings(raw)
-            enabled={k:raw.get(k+"_enabled",True) is True for k in PORTS}
-        except ValueError:
-            self.cfg=validate_settings(DEFAULTS)
-            enabled={k:False for k in PORTS}
-        self.procs={k:ProxyProcess("docs_proxy.py") for k in PORTS}
-        self.enabled={k:tk.BooleanVar(value=enabled[k]) for k in PORTS}
-        self.states={k:tk.StringVar(value="Stopped") for k in PORTS}
-        self.stats={k:{"completed":0,"failed":0,"active":0} for k in PORTS}
-        self.counts={k:tk.StringVar(value="0 completed · 0 failed") for k in PORTS}
-        self.exited={k:False for k in PORTS}
-        self.active={k:set() for k in PORTS}
+        self.network=gateways["network"]
+        self.cfg=gateways["documentation"]
+        self.save_documentation=save_documentation
+        enabled=prefs["documentation_autostart"]
+        self.procs={k:ProxyProcess("docs_proxy.py") for k in SERVICES}
+        self.enabled={k:tk.BooleanVar(value=enabled[k]) for k in SERVICES}
+        self.states={k:tk.StringVar(value="Stopped") for k in SERVICES}
+        self.stats={k:{"completed":0,"failed":0,"active":0} for k in SERVICES}
+        self.counts={k:tk.StringVar(value="0 completed · 0 failed") for k in SERVICES}
+        self.exited={k:False for k in SERVICES}
+        self.active={k:set() for k in SERVICES}
         self.hosts=tk.StringVar(value=", ".join(self.cfg["hosts"]))
         self.rate=tk.StringVar(value=str(self.cfg["rate"]))
         self.request=tk.StringVar(value=str(self.cfg["request_kib"]))
@@ -40,7 +39,7 @@ class DocumentationPanel:
             box.grid(row=0,column=idx,sticky="nsew")
             services.columnconfigure(idx,weight=1)
             ttk.Label(box,text=name,font=("Segoe UI",12,"bold")).pack(anchor="w")
-            ttk.Label(box,text=f"http://{BIND}:{PORTS[key]}/mcp",style="Muted.TLabel").pack(anchor="w")
+            ttk.Label(box,text=f"http://{self.network['host_ip']}:{self.network[key+'_port']}/mcp",style="Muted.TLabel").pack(anchor="w")
             ttk.Checkbutton(box,text="Enabled / start with console",variable=self.enabled[key],
                             command=lambda k=key:self.toggle(k)).pack(anchor="w",pady=3)
             ttk.Label(box,textvariable=self.states[key],style="Status.TLabel").pack(anchor="w")
@@ -76,16 +75,16 @@ class DocumentationPanel:
         ttk.Label(logframe,textvariable=self.details,wraplength=1150).pack(anchor="w",pady=(4,0))
         self.log.bind("<<TreeviewSelect>>",self.select)
         win.after(150,self.poll)
-        for key in PORTS:
+        for key in SERVICES:
             if self.enabled[key].get():win.after(120,lambda k=key:self.start(k))
 
     def persist(self):
-        self.prefs["documentation"]={**self.cfg,**{k+"_enabled":v.get() for k,v in self.enabled.items()}}
+        self.prefs["documentation_autostart"]={k:v.get() for k,v in self.enabled.items()}
         self.save()
     def start(self,k):
         if self.closed or not self.enabled[k].get():return
         try:
-            if self.procs[k].start(("--service",k,"--settings",json.dumps(self.cfg))):
+            if self.procs[k].start(("--service",k,"--settings",json.dumps(self.cfg),"--network",json.dumps(self.network))):
                 self.states[k].set("Starting");self.exited[k]=False
         except OSError:
             self.states[k].set("Start failed")
@@ -105,7 +104,7 @@ class DocumentationPanel:
         self.enabled[k].set(True)
         self.persist();self.start(k)
     def stop_both(self):
-        for k in PORTS:
+        for k in SERVICES:
             self.enabled[k].set(False);self.stop(k)
         self.persist()
     def apply(self):
@@ -115,9 +114,13 @@ class DocumentationPanel:
                                    "response_kib":int(self.response.get())})
         except (ValueError,TypeError) as e:
             messagebox.showerror("Documentation settings",str(e));return
-        for k in PORTS:self.stop(k)
-        self.cfg=cfg;self.hosts.set(", ".join(cfg["hosts"]));self.persist()
-        for k in PORTS:
+        try:
+            self.save_documentation(cfg)
+        except (OSError,ValueError) as e:
+            messagebox.showerror("Documentation settings",str(e));return
+        for k in SERVICES:self.stop(k)
+        self.cfg=cfg;self.hosts.set(", ".join(cfg["hosts"]))
+        for k in SERVICES:
             if self.enabled[k].get():self.start(k)
     def add(self,k,event,query="",result=""):
         self.log.insert("",0,values=(time.strftime("%H:%M:%S"),k,event,query,result))
@@ -142,6 +145,8 @@ class DocumentationPanel:
                 kind=event.get("event")
                 if kind=="ready":
                     self.states[k].set("Listening");self.add(k,"Listening")
+                elif kind=="config_failed":
+                    self.states[k].set("Config failed");self.add(k,"Gateway configuration rejected")
                 elif kind=="bind_failed":
                     self.states[k].set("Bind failed");self.add(k,"Failed to bind; check the host virtual network or port")
                 elif kind=="request":
@@ -158,7 +163,7 @@ class DocumentationPanel:
             if p.proc is not None and p.proc.poll() is not None and not self.exited[k]:
                 self.exited[k]=True
                 self.active[k].clear()
-                if self.states[k].get()!="Bind failed":self.states[k].set("Exited")
+                if self.states[k].get() not in ("Bind failed","Config failed"):self.states[k].set("Exited")
             st=self.stats[k]
             self.counts[k].set(f"{st['completed']} completed · {st['failed']} failed · {len(self.active[k])} active")
         self.win.after(150,self.poll)

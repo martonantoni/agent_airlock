@@ -1,0 +1,9 @@
+{
+  "theme": "dark",
+  "proxy_autostart": true,
+  "show_worker_console": false,
+  "documentation_autostart": {
+    "learn": true,
+    "web": true
+  }
+}

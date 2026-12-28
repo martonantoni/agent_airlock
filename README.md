@@ -1,4 +1,4 @@
-# Agent Airlock — version 0.6
+# Agent Airlock — version 0.7
 
 A host-side console for isolated AI coding agents: review and synchronize
 project files with a Windows Hyper-V VM, route local inference through a
@@ -34,23 +34,92 @@ If using a separate maintenance adapter for installs, disconnect it at
 the hypervisor before starting the agent. Verify both the allow and deny
 cases from the guest. The app does not configure the VM or network for you.
 
-The addresses, port numbers and inference model are currently constants in
-inference_proxy.py (documentation ports in docs_proxy.py). The default
-model is qwen3.6:35b. For another compatible local Ollama model or isolated
-subnet, adjust the constants, matching firewall/ACL rules and the agent's
-provider/MCP URLs together, then restart the app. Keep the upstream on
-loopback and the listeners on the internal switch IP only.
+The addresses, port numbers and inference model are configured in
+`config/gateways.json`. The default model is `qwen3.6:35b`.
+For a different compatible local Ollama model or isolated subnet, edit
+that file, adjust the matching firewall/ACL rules and the guest agent's
+provider/MCP URLs, then restart the console. The configured host and guest
+addresses must be distinct RFC1918 IPv4 addresses; ports must be distinct
+integers in the range 1024-65535. The Ollama upstream address is permanently
+fixed to `127.0.0.1`; only its port and the allowed model can be changed.
+The gateways bind only to the exact configured host address and accept
+only the exact configured guest address. A private IP alone does not
+guarantee isolation: use the internal virtual switch, not a LAN address.
+Choose a model already installed locally in Ollama, disable Ollama cloud
+features (`OLLAMA_NO_CLOUD=1`), and keep its API bound to loopback.
+
+## Configuration and local data
+
+All paths below are relative to the application folder (not the current
+working directory).
+
+| File or directory | Purpose |
+| --- | --- |
+| `config/projects.json` | Hyper-V VM name, project paths, exclusions |
+| `config/settings.json` | Theme, inference/documentation autostart, worker console |
+| `config/gateways.json` | Model, private host/guest IPs, ports, whitelist and request limits |
+| `data/state/` | Existing synchronization hash baselines |
+| `data/backups/` | Copies of overwritten host files |
+| `data/migration-v1.json` | Record of the first-run upgrade or new install |
+
+The Config folder button opens the folder in Explorer. Edit projects and
+Reload projects affect only project profiles. Use the Documentation tab
+to apply whitelist/limit changes immediately; the values are written to
+`gateways.json` and enabled documentation gateways are restarted.
+For manual edits to `settings.json` or `gateways.json`, close the console,
+edit the files and restart. All three proxy processes receive one validated
+network configuration snapshot so individual restarts cannot silently
+switch to different addresses. Invalid configuration stops startup; there
+is no fallback to permissive settings.
+
+The example files in `config/` are tracked in Git. Actual configuration
+files and the entire `data/` directory are ignored by Git, as is the
+legacy `qwen_exchange.json`. The synchronization UI rejects project roots inside the installation or
+containing it, to protect configuration and host backups. Keep a separate
+clone if you want an agent to work on this tool.
+
+### Upgrade from v0.6 and earlier
+
+Close the old console first, then update the source without removing your
+old local project JSON. On the first launch, Agent Airlock detects a legacy
+`qwen_exchange.json` in the application folder and migrates:
+
+- project profiles from that file to `config/projects.json`;
+- theme, autostart and worker-console preferences to `config/settings.json`;
+- the previous whitelist and documentation limits to `config/gateways.json`;
+- baseline state and backup directories from `%USERPROFILE%\QwenExchange`
+  to `data/state` and `data/backups`.
+
+The migration copies (does not move or delete) the old files. Existing
+portable settings and data are never overwritten. The migration record
+prevents re-importing obsolete data on subsequent launches. If an existing
+portable state/backup directory is encountered, it is retained and noted
+in the migration record; any old data remains available at its old path.
+A large backup directory can require substantial extra disk space and
+first-launch copying time. If copying is interrupted, the original remains
+intact, an incomplete directory is not published as usable data, and the
+next launch can retry. If migration reports an error, resolve it before
+starting development. Review the new settings before deleting any old
+files manually.
+
+If you have previously modified the hardcoded model or IP/port constants
+in your own source, migrate those values manually into `gateways.json`
+before running agents. The migration uses the previous stock network
+defaults; it cannot infer arbitrary edits to Python source.
 
 ## Quick start
 
 1. Clone the repository to a trusted local folder on HOST, outside any
    guest-synchronized project. Updating from an earlier version? Close
    Agent Airlock and any manually running proxy, then update the source
-   files; retain your existing qwen_exchange.json. The application manages
-   its own proxy processes.
-2. Copy qwen_exchange.example.json to qwen_exchange.json and edit the VM
-   name, host/guest project paths and independent exclusion rules.
-   The example assumes C:\projects\ExampleProject on both sides.
+   files; retain the old project JSON for automatic migration. The
+   application manages its own proxy processes.
+2. New installations: copy `config/projects.example.json` to
+   `config/projects.json` and edit the VM name, host/guest project paths
+   and independent exclusion rules. The example uses
+   `C:\projects\ExampleProject` on both sides. Optionally copy the two
+   other `*.example.json` files to their non-example names and customize.
+   Missing settings/gateways files are generated on the first new install.
    Your actual project configuration is ignored by Git; do not commit it.
 3. From a normal (NOT elevated) PowerShell in that folder:
 
@@ -103,7 +172,7 @@ loopback and the listeners on the internal switch IP only.
    Synchronize displays a directional count and byte total and asks for
    confirmation. It rechecks the selected files on both sides; a changed
    file causes the operation to stop. Stop the agent before transferring.
-   Host overwrites are backed up in your user folder's QwenExchange/backups.
+   Host overwrites are backed up in `data/backups/`.
    After a successful copy, the console automatically compares both sides
    again and checks the expected SHA-256 of every transferred file on both
    sides. It updates the baseline only on equal, verified files and refreshes
@@ -114,10 +183,8 @@ loopback and the listeners on the internal switch IP only.
 ## Appearance and proxy
 
 The console defaults to dark mode. Use the top-right button to switch
-themes. Preferences (theme and proxy autostart) are saved separately in
-your user folder's QwenExchange/console_settings.json; the project JSON
-does not need to be changed. Native Windows dialogs/title bar may use the
-system appearance.
+themes. Preferences are saved in `config/settings.json`. Native Windows
+dialogs/title bar may use the system appearance.
 
 A permanent hardware strip above the tabs samples the HOST once per second
 in a background thread. CPU uses Windows system-time counters and RAM
@@ -130,11 +197,10 @@ counter is unavailable or warming up, not zero utilization. GPU telemetry
 depends on driver/counter support; readings are approximate and may differ
 from Task Manager. No vendor tools or extra packages are required.
 
-For compatibility, the previous `QwenExchange` state, backup and preferences
-directory and `qwen_exchange.json` project configuration remain unchanged.
-This avoids losing synchronization history during an upgrade. The Python
-entry point is now `agent_airlock.py`; update any shortcuts or launch scripts
-that used the previous filename.
+The Python entry point is `agent_airlock.py`. The config and data folders
+are portable, so you can back up or relocate the full installation after
+closing the console. Project paths are absolute and may need editing after
+relocation.
 
 The Proxy monitor tab shows chat activity, elapsed time, time to first
 streamed token when detected, the last completion token count and estimated
@@ -173,8 +239,9 @@ The existing Ollama proxy remains on 11435, unchanged.
 Each documentation service can be enabled, stopped, or restarted
 independently. Stop both disables documentation access without affecting
 inference or synchronization. The enabled state, host allowlist and limits
-are saved to console_settings.json, not your existing project JSON. Apply
-settings restarts both enabled services. Logs show tool calls, query/URL,
+are saved in `config/settings.json` (enabled states) and
+`config/gateways.json` (whitelist and limits). Apply settings restarts
+both enabled services. Logs show tool calls, query/URL,
 status, bytes and duration, in memory only (up to 300 rows). They are not
 a packet capture or a complete record of protocol metadata.
 
@@ -221,7 +288,8 @@ to a LAN interface, grant broad firewall access, or enable IP forwarding.
    Inspect the existing ACL weights and directions before changing them.
    Do not relax any other network rules or connect a maintenance adapter.
 3. In the VM, merge the included opencode_mcp_snippet.json into your existing
-   OpenCode configuration (NOT qwen_exchange.json). Keep the Ollama
+   OpenCode configuration (NOT Agent Airlock config files). Update the
+   snippet URLs if using non-default network settings. Keep the Ollama
    provider and other settings. V2 uses mcp.servers. Start a new OpenCode
    process and run 'opencode mcp list' to check both servers connect.
 4. Let the agent use the exposed documentation tools only; update the
@@ -256,7 +324,7 @@ This is a deliberately limited gitignore-like pattern language:
 No negation rules (`!`), character classes (`[...]`), or backslash escaping.
 Use forward slashes inside exclusions, even on Windows.
 Do not place the exchange tool inside a repository sent to the VM.
-Edit Config and Reload Config are available in the GUI.
+Edit projects and Reload projects are available in the GUI.
 
 ## Limits and precautions
 
@@ -275,7 +343,8 @@ A random local named pipe allows only the initiating Windows account and
 denies network logons. The worker accepts fixed send/retrieve/close operations,
 not arbitrary host commands or host file paths. Its temporary archives are
 kept in an administrator-only folder and removed on normal exit. If the worker
-is killed abruptly, a `QwenExchange-*` folder may remain under ProgramData.
+is killed abruptly, an `AgentAirlock-*` folder may remain under ProgramData (earlier releases
+used `QwenExchange-*`).
 The tool rejects incoming unsafe Windows names, case-insensitive duplicate
 file paths, symlink archive members and host reparse points. Host/guest
 reparse points in included files or directories stop the transfer; exclude
@@ -303,7 +372,10 @@ Documentation tests cover hostname/IP validation, DNS pinning, redirect
 validation, bounded reads, RPC validation, local MCP negotiation, limits,
 fixed upstream destination and concurrent SSE handling.
 Hardware tests cover CPU deltas, GPU engine aggregation, dedicated adapter
-memory, and unavailable/invalid samples. The Python core and loopback
+memory, and unavailable/invalid samples. Configuration tests cover migration
+from old settings, preservation of old files, interrupted migration,
+existing data, fresh installations, invalid configurations and passing
+custom network snapshots to both proxies. The Python core and loopback
 proxies were tested under Linux. The updated Windows telemetry, GUI and
 hidden elevated worker require verification on a Windows HOST. Recheck
 all gateway connections and the deny-all isolation after installation.

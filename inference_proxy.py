@@ -1,4 +1,5 @@
 """Small, local-only Agent Airlock inference gateway. Run as a non-admin on the host."""
+import argparse
 import http.client
 import json
 import socket
@@ -7,13 +8,13 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from airlock_config import DEFAULT_NETWORK, UPSTREAM, load_gateways, validate_network
 
-BIND = "10.77.77.1"
-PORT = 11435
-CLIENT = "10.77.77.2"
-MODEL = "qwen3.6:35b"
-UPSTREAM = "127.0.0.1"
-UPSTREAM_PORT = 11434
+BIND = DEFAULT_NETWORK["host_ip"]
+PORT = DEFAULT_NETWORK["inference_port"]
+CLIENT = DEFAULT_NETWORK["guest_ip"]
+MODEL = DEFAULT_NETWORK["model"]
+UPSTREAM_PORT = DEFAULT_NETWORK["ollama_port"]
 MAX_BODY = 16 * 1024 * 1024
 
 MANAGED = False
@@ -263,9 +264,9 @@ class Handler(BaseHTTPRequestHandler):
                      ok=ok and not metrics.api_error and (not metrics.streaming or metrics.done), **fields)
 
 
-def main():
+def run_server(managed):
     global MANAGED
-    MANAGED = "--managed" in sys.argv
+    MANAGED = managed
     if MANAGED:
         # EOF of the parent's private stdin pipe stops this process, even if
         # the GUI crashes. No network request can access this pipe.
@@ -292,6 +293,28 @@ def main():
             emit("bind_failed")
         else:
             raise
+
+def main(argv=None):
+    global BIND, CLIENT, PORT, MODEL, UPSTREAM_PORT, MANAGED
+    p=argparse.ArgumentParser()
+    p.add_argument("--managed", action="store_true")
+    p.add_argument("--network", help="Validated host-side configuration snapshot")
+    args=p.parse_args(argv)
+    MANAGED=args.managed
+    try:
+        # Managed processes must use the GUI's already validated snapshot.
+        # Manual host-side runs load the portable configuration.
+        if args.managed and args.network is None:
+            raise ValueError("Managed inference gateway requires network configuration")
+        n=validate_network(json.loads(args.network)) if args.network is not None else load_gateways()["network"]
+        BIND, CLIENT, PORT, MODEL, UPSTREAM_PORT = (
+            n["host_ip"], n["guest_ip"], n["inference_port"], n["model"], n["ollama_port"])
+    except (ValueError, OSError):
+        if MANAGED:
+            emit("config_failed")
+            return
+        raise
+    run_server(args.managed)
 
 if __name__ == "__main__":
     main()

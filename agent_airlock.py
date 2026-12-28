@@ -17,14 +17,13 @@ import tkinter as tk
 from pathlib import Path, PureWindowsPath
 from tkinter import ttk, messagebox
 import zipfile
-from console_ui import ProxyPanel, apply_theme, load_settings, save_settings
+from console_ui import ProxyPanel, apply_theme
 from docs_ui import DocumentationPanel
 from hardware_monitor import HardwareMonitor
+from airlock_config import (PROJECTS as CONFIG, STATE, BACKUPS,
+                            initialize, load_projects, load_gateways, save_settings, save_gateways)
 
 HERE = Path(__file__).resolve().parent
-CONFIG = HERE / "qwen_exchange.json"
-STATE = Path.home() / "QwenExchange" / "state"
-BACKUPS = Path.home() / "QwenExchange" / "backups"
 MAX_SINGLE = 2 * 1024**3
 MAX_TOTAL = 20 * 1024**3
 MAX_FILES = 100_000
@@ -48,6 +47,14 @@ def safe_root(path):
     if not path.is_dir():
         raise ValueError(f"Project folder does not exist: {path}")
     return path
+
+def ensure_separate_project(root, application=HERE):
+    # Portable configuration and host backups must never become transfer
+    # inputs or destinations, even if the user selects an ancestor folder.
+    root, application = root.resolve(), application.resolve()
+    if root.is_relative_to(application) or application.is_relative_to(root):
+        raise ValueError("Select a project outside the Agent Airlock installation; config and data must not be synchronized.")
+
 
 def parts(name):
     if not name or "\\" in name:
@@ -266,7 +273,7 @@ def apply_files(root, staging, selected, rr, backups):
         if (sha(p) if p.exists() else None) != local:
             raise ValueError(f"Host file changed during apply: {name}")
         p.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".qwen-", dir=p.parent)
+        fd, tmp = tempfile.mkstemp(prefix=".airlock-", dir=p.parent)
         os.close(fd)
         try:
             shutil.copyfile(safe_dest(staging, name), tmp)
@@ -423,7 +430,7 @@ try {
         $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($principal,[Security.AccessControl.FileSystemRights]::FullControl,
             [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit',[Security.AccessControl.PropagationFlags]::None,[Security.AccessControl.AccessControlType]::Allow))
     }
-    $privateDir=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) ('QwenExchange-'+[guid]::NewGuid())
+    $privateDir=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) ('AgentAirlock-'+[guid]::NewGuid())
     [void][IO.Directory]::CreateDirectory($privateDir,$acl)
     $local=Join-Path $privateDir 'exchange.zip'
     Reply @{ok=$true}
@@ -456,7 +463,7 @@ try {
         try {
             Ensure-Session
             $remoteDir=Invoke-Command -Session $session -ScriptBlock {
-                $d=Join-Path $env:TEMP ('QwenExchange-'+[guid]::NewGuid())
+                $d=Join-Path $env:TEMP ('AgentAirlock-'+[guid]::NewGuid())
                 [void](New-Item -ItemType Directory -Path $d)
                 $d
             } -ErrorAction Stop
@@ -545,7 +552,7 @@ class PersistentTransfer:
         if self.pipe is not None and self.vm == vm:
             return
         self.close()
-        name = "QwenExchange-" + uuid.uuid4().hex
+        name = "AgentAirlock-" + uuid.uuid4().hex
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         identity = subprocess.check_output(["whoami.exe", "/user", "/fo", "csv", "/nh"],
                                            creationflags=flags, text=True)
@@ -855,21 +862,19 @@ def fmt_date(meta):
 class App:
     def __init__(self, win):
         self.win=win
-        if not CONFIG.exists():
-            raise FileNotFoundError("Copy qwen_exchange.example.json to qwen_exchange.json and edit your VM and project paths first.")
-        self.config=json.loads(CONFIG.read_text(encoding="utf-8-sig"))
+        self.config,self.settings,self.gateways=initialize()
+        for profile in self.config["projects"].values():rules(profile["exclude"])
         self.project=tk.StringVar(value=next(iter(self.config["projects"])))
         self.info=tk.StringVar(value="Compare to scan the two project folders.")
         self.rows={}
         self.review=None
         self.busy=False
-        self.worker=PersistentTransfer(self.config.get("show_worker_console", False) is True)
+        self.worker=PersistentTransfer(self.settings["show_worker_console"])
         self.filters={d:tk.BooleanVar(value=d!="=") for d in ("→","←","=","≠")}
         self.win.protocol("WM_DELETE_WINDOW",self.on_close)
-        win.title("Agent Airlock 0.6")
+        win.title("Agent Airlock 0.7")
         win.geometry("1320x740")
         win.minsize(800,520)
-        self.settings=load_settings()
         self.palette=apply_theme(win,self.settings["theme"])
         self.diff_windows=[]
         self.proxy_status=tk.StringVar(value="Proxy: Stopped")
@@ -878,7 +883,8 @@ class App:
         self.theme_button=ttk.Button(chrome,command=self.toggle_theme)
         self.theme_button.pack(side="right",padx=(10,0))
         self.theme_button.configure(text="Light mode" if self.settings["theme"]=="dark" else "Dark mode")
-        ttk.Label(chrome,textvariable=self.proxy_status,style="Status.TLabel").pack(side="right")
+        ttk.Label(chrome,textvariable=self.proxy_status,style="Status.TLabel").pack(side="right",padx=(8,0))
+        ttk.Button(chrome,text="Config folder",command=lambda:os.startfile(str(CONFIG.parent))).pack(side="right")
         hardware=ttk.Frame(win,padding=(12,0,12,8));hardware.pack(fill="x")
         self.hardware=HardwareMonitor(win,hardware)
         tabs=ttk.Notebook(win);tabs.pack(fill="both",expand=True,padx=8,pady=(0,8))
@@ -892,7 +898,7 @@ class App:
         self.combo.bind("<<ComboboxSelected>>",lambda e:self.clear())
         self.buttons=[]
         for label,fn in [("Compare",self.compare),("Synchronize",self.synchronize),
-                         ("Edit config",lambda:os.startfile(str(CONFIG))),("Reload config",self.reload)]:
+                         ("Edit projects",lambda:os.startfile(str(CONFIG))),("Reload projects",self.reload)]:
             b=ttk.Button(top,text=label,command=fn);b.pack(side="left",padx=4);self.buttons.append(b)
         paths=ttk.Frame(sync,padding=(10,0));paths.pack(fill="x")
         self.host_label=ttk.Label(paths);self.host_label.pack(side="left")
@@ -932,11 +938,18 @@ class App:
         ttk.Label(sync,textvariable=self.info,padding=(10,9),wraplength=1230).pack(anchor="w")
         self.apply_palette()
         self.clear()
-        self.proxy=ProxyPanel(win,proxy,self.proxy_status,self.settings,self.persist_settings)
-        self.docs=DocumentationPanel(win,docs,self.settings,self.persist_settings)
+        self.proxy=ProxyPanel(win,proxy,self.proxy_status,self.settings,self.persist_settings,self.gateways["network"])
+        self.docs=DocumentationPanel(win,docs,self.settings,self.persist_settings,self.gateways,self.persist_documentation)
     def persist_settings(self):
         try:save_settings(self.settings)
         except OSError as e:messagebox.showerror("Preferences",str(e))
+    def persist_documentation(self,cfg):
+        # Avoid silently undoing manual gateway edits made during this session.
+        if load_gateways()!=self.gateways:
+            raise ValueError("gateways.json changed outside Agent Airlock. Restart the console before applying documentation settings.")
+        updated={**self.gateways,"documentation":cfg}
+        save_gateways(updated)
+        self.gateways=updated
     def toggle_theme(self):
         self.settings["theme"]="light" if self.settings["theme"]=="dark" else "dark"
         self.palette=apply_theme(self.win,self.settings["theme"])
@@ -974,11 +987,10 @@ class App:
         self.info.set("Compare to scan both folders.")
     def reload(self):
         try:
-            c=json.loads(CONFIG.read_text(encoding="utf-8-sig"))
+            c=load_projects()
             for p in c["projects"].values():rules(p["exclude"])
             if not c["projects"]:raise ValueError("No project profiles")
             self.clear();self.config=c
-            self.worker.show_console=c.get("show_worker_console", False) is True
             self.combo.configure(values=list(c["projects"]))
             if self.project.get() not in c["projects"]:self.project.set(next(iter(c["projects"])))
             self.clear()
@@ -1022,7 +1034,7 @@ class App:
         try:
             profile=self.project.get()
             p=self.config["projects"][profile]
-            root=safe_root(p["host"]);rr=rules(p["exclude"])
+            root=safe_root(p["host"]);ensure_separate_project(root);rr=rules(p["exclude"])
             vm=self.config["vm"];guest=p["guest"]
             state=state_path(profile,p)
             self.clear();self.controls(True)
@@ -1030,7 +1042,7 @@ class App:
                           "Comparing content. First use may request UAC and guest credentials.")
         except Exception as e:messagebox.showerror("Error",str(e));return
         def worker():
-            temp=tempfile.TemporaryDirectory(prefix="qwen-exchange-")
+            temp=tempfile.TemporaryDirectory(prefix="airlock-exchange-")
             try:
                 folder=Path(temp.name);archive=folder/"exchange.zip"
                 left=inventory(root,rr)
@@ -1118,7 +1130,8 @@ class App:
         self.controls(True);self.info.set("Rechecking both sides before transferring selected files...")
         def worker():
             try:
-                with tempfile.TemporaryDirectory(prefix="qwen-sync-") as directory:
+                ensure_separate_project(safe_root(root))
+                with tempfile.TemporaryDirectory(prefix="airlock-sync-") as directory:
                     folder=Path(directory);archive=folder/"fresh.zip"
                     left=inventory(root,rr)
                     self.worker.transfer(vm,guest,archive,rr,False)
