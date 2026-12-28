@@ -4,8 +4,8 @@ import queue
 import time
 import tkinter as tk
 from tkinter import ttk,messagebox
-from qwen_console_ui import ProxyProcess
-from qwen_docs_proxy import settings as validate_settings, DEFAULTS, PORTS, BIND
+from console_ui import ProxyProcess
+from docs_proxy import settings as validate_settings, DEFAULTS, PORTS, BIND
 
 class DocumentationPanel:
     def __init__(self,win,frame,prefs,save):
@@ -20,7 +20,7 @@ class DocumentationPanel:
         except ValueError:
             self.cfg=validate_settings(DEFAULTS)
             enabled={k:False for k in PORTS}
-        self.procs={k:ProxyProcess("qwen_docs_proxy.py") for k in PORTS}
+        self.procs={k:ProxyProcess("docs_proxy.py") for k in PORTS}
         self.enabled={k:tk.BooleanVar(value=enabled[k]) for k in PORTS}
         self.states={k:tk.StringVar(value="Stopped") for k in PORTS}
         self.stats={k:{"completed":0,"failed":0,"active":0} for k in PORTS}

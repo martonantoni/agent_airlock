@@ -1,7 +1,7 @@
 import math
 import unittest
-from airlock_hardware import cpu_percent, gpu_percent, dedicated_bytes, GIB, Snapshot
-from qwen_exchange import PersistentTransfer
+from hardware_monitor import cpu_percent, gpu_percent, dedicated_bytes, GIB, Snapshot
+from agent_airlock import PersistentTransfer
 
 class HardwareTests(unittest.TestCase):
     def test_cpu_uses_kernel_including_idle(self):

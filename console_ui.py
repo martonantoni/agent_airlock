@@ -11,7 +11,7 @@ import time
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-from qwen_proxy import BIND, PORT, CLIENT, MODEL, UPSTREAM, UPSTREAM_PORT
+from inference_proxy import BIND, PORT, CLIENT, MODEL, UPSTREAM, UPSTREAM_PORT
 
 SETTINGS = Path.home() / "QwenExchange" / "console_settings.json"
 DEFAULTS = {"theme": "dark", "proxy_autostart": True}
@@ -80,7 +80,7 @@ def apply_theme(win, theme):
 
 class ProxyProcess:
     """Own only the child we spawned; stdout is a private metrics channel."""
-    def __init__(self,script_name="qwen_proxy.py"):
+    def __init__(self,script_name="inference_proxy.py"):
         self.proc=None
         self.events=queue.Queue(maxsize=1024)
         self.generation=0

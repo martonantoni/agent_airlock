@@ -2,7 +2,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-import qwen_exchange as q
+import agent_airlock as q
 
 class ExchangeTests(unittest.TestCase):
     def setUp(self):

@@ -19,7 +19,7 @@ import uuid
 from html.parser import HTMLParser
 from urllib.parse import urlsplit, urljoin, quote
 
-from qwen_proxy import BIND, CLIENT
+from inference_proxy import BIND, CLIENT
 
 PORTS = {"learn": 11436, "web": 11437}
 LEARN_URL = "https://learn.microsoft.com/api/mcp"

@@ -17,9 +17,9 @@ import tkinter as tk
 from pathlib import Path, PureWindowsPath
 from tkinter import ttk, messagebox
 import zipfile
-from qwen_console_ui import ProxyPanel, apply_theme, load_settings, save_settings
-from qwen_docs_ui import DocumentationPanel
-from airlock_hardware import HardwareMonitor
+from console_ui import ProxyPanel, apply_theme, load_settings, save_settings
+from docs_ui import DocumentationPanel
+from hardware_monitor import HardwareMonitor
 
 HERE = Path(__file__).resolve().parent
 CONFIG = HERE / "qwen_exchange.json"

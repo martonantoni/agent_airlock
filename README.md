@@ -1,5 +1,4 @@
-Agent Airlock — version 0.6
-==========================
+# Agent Airlock — version 0.6
 
 A host-side console for isolated AI coding agents: review and synchronize
 project files with a Windows Hyper-V VM, route local inference through a
@@ -11,17 +10,19 @@ guest Python, shared host drive or guest Internet connection is required.
 For inference, run Ollama on the host and a compatible agent on the guest
 (e.g. OpenCode v2.6.7). The guest needs its own build/test tools.
 
-Setup assumptions
------------------
+## Setup assumptions
+
 HOST means the Windows machine running Agent Airlock, not the VM.
 The following names and addresses are examples, not required PC names:
-  VM name: AgentDev        (set "vm" in the project configuration)
-  Internal switch: AirlockNet
-  VM adapter: Development
-  HOST IP: 10.77.77.1/24   VM IP: 10.77.77.2/24
-  Ollama: 127.0.0.1:11434 on HOST
-  VM-accessible gateway ports: 11435 (inference), 11436 (Learn),
-  11437 (web documentation).
+
+- VM name: `AgentDev` (set `"vm"` in the project configuration)
+- Internal switch: `AirlockNet`
+- VM adapter: `Development`
+- HOST IP: `10.77.77.1/24`; VM IP: `10.77.77.2/24`
+- Ollama: `127.0.0.1:11434` on HOST
+- VM-accessible gateway ports: `11435` (inference), `11436` (Learn),
+  `11437` (web documentation).
+
 Use an isolated internal Hyper-V switch, not an external switch or NAT.
 Leave the guest's default gateway and DNS empty on the Development
 adapter. Apply default-deny inbound/outbound Hyper-V extended ACLs to
@@ -34,14 +35,14 @@ the hypervisor before starting the agent. Verify both the allow and deny
 cases from the guest. The app does not configure the VM or network for you.
 
 The addresses, port numbers and inference model are currently constants in
-qwen_proxy.py (documentation ports in qwen_docs_proxy.py). The default
+inference_proxy.py (documentation ports in docs_proxy.py). The default
 model is qwen3.6:35b. For another compatible local Ollama model or isolated
 subnet, adjust the constants, matching firewall/ACL rules and the agent's
 provider/MCP URLs together, then restart the app. Keep the upstream on
 loopback and the listeners on the internal switch IP only.
 
-Quick start
------------
+## Quick start
+
 1. Clone the repository to a trusted local folder on HOST, outside any
    guest-synchronized project. Updating from an earlier version? Close
    Agent Airlock and any manually running proxy, then update the source
@@ -52,7 +53,11 @@ Quick start
    The example assumes C:\projects\ExampleProject on both sides.
    Your actual project configuration is ignored by Git; do not commit it.
 3. From a normal (NOT elevated) PowerShell in that folder:
-     python qwen_exchange.py
+
+   ```powershell
+   python agent_airlock.py
+   ```
+
 4. Select a project and click Compare. The two sides are compared by SHA-256,
    recursively. The VM folder may be absent on the first transfer.
    The first operation prompts for UAC and the guest account credentials.
@@ -66,10 +71,14 @@ Quick start
    "show_worker_console": true in your local JSON and restart Agent Airlock.
 
 5. Review the list:
-     →   Host to VM
-     ←   VM to host
-     =   Identical content
-     ≠   Conflict, uncertain direction, or manually unmarked
+
+   | Symbol | Direction |
+   | --- | --- |
+   | → | Host to VM |
+   | ← | VM to host |
+   | = | Identical content |
+   | ≠ | Conflict, uncertain direction, or manually unmarked |
+
    A common hash baseline, where available, determines which side changed.
    If no baseline exists, dates more than two seconds apart suggest a
    direction; differences with similar dates remain unassigned.
@@ -102,8 +111,8 @@ Quick start
    fails. A new comparison resets manual directions and computes new
    recommendations. No atomic multi-file transaction or project lock exists.
 
-Appearance and proxy
---------------------
+## Appearance and proxy
+
 The console defaults to dark mode. Use the top-right button to switch
 themes. Preferences (theme and proxy autostart) are saved separately in
 your user folder's QwenExchange/console_settings.json; the project JSON
@@ -121,9 +130,11 @@ counter is unavailable or warming up, not zero utilization. GPU telemetry
 depends on driver/counter support; readings are approximate and may differ
 from Task Manager. No vendor tools or extra packages are required.
 
-For compatibility, the previous QwenExchange state, backup and preferences
-directory, project configuration filename and Python entry point remain
-unchanged. This avoids losing synchronization history during an upgrade.
+For compatibility, the previous `QwenExchange` state, backup and preferences
+directory and `qwen_exchange.json` project configuration remain unchanged.
+This avoids losing synchronization history during an upgrade. The Python
+entry point is now `agent_airlock.py`; update any shortcuts or launch scripts
+that used the previous filename.
 
 The Proxy monitor tab shows chat activity, elapsed time, time to first
 streamed token when detected, the last completion token count and estimated
@@ -149,11 +160,14 @@ single-request gateway;
 there is no new VM-reachable management endpoint. An idle gateway does
 not prove OpenCode is idle (it may be compiling/testing).
 
-Documentation gateways
-----------------------
+## Documentation gateways
+
 The Documentation tab manages two separate non-admin child processes:
-  10.77.77.1:11436/mcp  Microsoft Learn remote MCP reverse proxy
-  10.77.77.1:11437/mcp  Local read-only web documentation MCP
+
+- `10.77.77.1:11436/mcp`: Microsoft Learn remote MCP reverse proxy
+- `10.77.77.1:11437/mcp`: Local read-only web documentation MCP
+
+
 The existing Ollama proxy remains on 11435, unchanged.
 
 Each documentation service can be enabled, stopped, or restarted
@@ -195,7 +209,8 @@ deny requests, return oversized responses, or require new MCP features.
 The implementation is not a hardened public-facing proxy. Do not bind it
 to a LAN interface, grant broad firewall access, or enable IP forwarding.
 
-Setup with OpenCode v2.6.7:
+### Setup with OpenCode v2.6.7
+
 1. Start Ollama on HOST and configure the guest agent to use the inference
    base URL http://10.77.77.1:11435/v1 with the selected model. Start the
    console normally and check all three listeners are running.
@@ -219,27 +234,32 @@ Setup with OpenCode v2.6.7:
    services outside the intended gateway ports. Keep the maintenance adapter detached
    whenever the agent is running.
 
-Exclusions
-----------
+## Exclusions
+
 These are entirely independent of .gitignore. Both directions use the same
 case-insensitive rules. .git is always excluded, including submodule files.
 .gitignore is an ordinary file and is copied if not explicitly excluded.
 
 This is a deliberately limited gitignore-like pattern language:
-  build/           directory named build at any depth
-  /build/          root build directory only
-  assets/temp/     path relative to project root
-  *.obj            any matching file or directory name
-  **/generated/    generated directories anywhere
-  ?                any one non-slash character
-  # comment        ignored
-No negation rules (!), character classes ([...]), or backslash escaping.
+
+| Pattern | Meaning |
+| --- | --- |
+| `build/` | Directory named build at any depth |
+| `/build/` | Root build directory only |
+| `assets/temp/` | Path relative to project root |
+| `*.obj` | Any matching file or directory name |
+| `**/generated/` | Generated directories anywhere |
+| `?` | Any one non-slash character |
+| `# comment` | Ignored |
+
+
+No negation rules (`!`), character classes (`[...]`), or backslash escaping.
 Use forward slashes inside exclusions, even on Windows.
 Do not place the exchange tool inside a repository sent to the VM.
 Edit Config and Reload Config are available in the GUI.
 
-Limits and precautions
-----------------------
+## Limits and precautions
+
 This is an initial implementation, not a hardened file transfer sandbox.
 The persistent elevated helper uses local archive transfers with guest-only
 credentials; the review and host project writes are non-admin. Compare
@@ -255,7 +275,7 @@ A random local named pipe allows only the initiating Windows account and
 denies network logons. The worker accepts fixed send/retrieve/close operations,
 not arbitrary host commands or host file paths. Its temporary archives are
 kept in an administrator-only folder and removed on normal exit. If the worker
-is killed abruptly, a QwenExchange-* folder may remain under ProgramData.
+is killed abruptly, a `QwenExchange-*` folder may remain under ProgramData.
 The tool rejects incoming unsafe Windows names, case-insensitive duplicate
 file paths, symlink archive members and host reparse points. Host/guest
 reparse points in included files or directories stop the transfer; exclude
@@ -268,9 +288,9 @@ scripts or binaries. Review changes, including build scripts.
 Keep source backups/version control; this tool does not replace Git.
 Never enable shared host drives or guest Internet while the agent is running.
 
-Testing
--------
-Run "python -m unittest -v" for the included tests.
+## Testing
+
+Run `python -m unittest -v` for the included tests.
 They cover filtering, independent .gitignore, ZIP path validation,
 round trip, conflict detection, stale preview, reparse points, partial pipe I/O,
 connection reuse, transfer errors, bidirectional comparison, direction filters,

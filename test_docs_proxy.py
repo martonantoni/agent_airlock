@@ -4,7 +4,7 @@ import socket
 import threading
 import unittest
 from unittest.mock import patch, Mock
-import qwen_docs_proxy as d
+import docs_proxy as d
 
 class ValidationTests(unittest.TestCase):
     def test_exact_hostname_and_url(self):
