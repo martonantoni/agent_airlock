@@ -1,0 +1,4 @@
+# Local project paths and settings
+/qwen_exchange.json
+__pycache__/
+*.py[cod]
