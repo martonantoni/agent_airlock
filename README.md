@@ -1,4 +1,4 @@
-# Agent Airlock — version 0.7
+# Agent Airlock — version 0.8
 
 A host-side console for isolated AI coding agents: review and synchronize
 project files with a Windows Hyper-V VM, route local inference through a
@@ -380,3 +380,43 @@ proxies were tested under Linux. The updated Windows telemetry, GUI and
 hidden elevated worker require verification on a Windows HOST. Recheck
 all gateway connections and the deny-all isolation after installation.
 Start with a disposable project before using your real repository.
+
+### Host controls (Control tab)
+
+- **Refresh** reads the configured VM's state and assigned RAM via the existing
+  elevated transfer worker; the first connection may request UAC but does not
+  ask for guest credentials. When the worker is already connected, opening the
+  tab also refreshes. Use Refresh after making VM changes in Hyper-V Manager.
+- **Start / Resume** starts an off or saved VM, or resumes a paused VM.
+- **Save (release RAM)** saves the guest execution state to disk, freeing its
+  assigned RAM. It suspends any active guest work until restored. **Pause**
+  suspends execution without freeing RAM. Save/restore may take time.
+- VM operations and file transfers cannot run concurrently in Airlock.
+  The worker accepts only fixed lifecycle operations on the configured VM.
+
+The runtime launchers start independent, normal-user host consoles; they are
+not elevated or started automatically. By default Strata runs
+`strata.exe launch` and Ollama runs `ollama.exe serve` (bound to the configured
+host loopback Ollama port). Use **Edit runtime commands** to create/edit the
+local, ignored `config/runtimes.json`. Commands are JSON argument arrays
+(the first entry must resolve to a Windows .exe), with an optional absolute
+`cwd`. Environment-variable references such as `%LOCALAPPDATA%` are expanded.
+The settings are read again each time a launcher is used.
+
+For a standalone llama.cpp server, fill in its command, for example:
+
+    "llama.cpp": {
+      "command": ["D:/llama.cpp/llama-server.exe", "-m", "D:/models/model.gguf",
+                  "--host", "127.0.0.1", "--port", "8080"]
+    }
+
+Replace paths and parameters with the ones for your installed model/runtime.
+Stop a runtime in its own console (Ctrl+C or the runtime's documented exit
+command); Airlock does not terminate external or detached processes. The
+launcher PID is not an API-readiness or model-loaded indicator. Closing Airlock
+leaves runtime consoles running. Avoid starting another server if the desired
+runtime is already running outside Airlock.
+
+These buttons are launchers only: they do not switch inference gateway
+routing, protocol, authentication or model configuration, and do not change
+Hyper-V ACLs or firewall rules. Keep inference endpoints bound to loopback.

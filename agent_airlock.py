@@ -1,5 +1,7 @@
 """Agent Airlock host-side file exchange. Python 3.12+, Windows, standard library only."""
 import ctypes
+import base64
+import gzip
 from dataclasses import dataclass, field
 from datetime import datetime
 import math
@@ -20,6 +22,7 @@ import zipfile
 from console_ui import ProxyPanel, apply_theme
 from docs_ui import DocumentationPanel
 from hardware_monitor import HardwareMonitor
+from control_ui import ControlPanel
 from airlock_config import (PROJECTS as CONFIG, STATE, BACKUPS,
                             initialize, load_projects, load_gateways, save_settings, save_gateways)
 
@@ -367,7 +370,7 @@ foreach ($f in Get-ChildItem -LiteralPath $unpack -Force -File -Recurse) {
 }
 """
 
-# The worker accepts only fixed transfer operations over a private local pipe.
+# The worker accepts only fixed transfer and VM operations over a private local pipe.
 # It never receives a host path or arbitrary PowerShell code from the GUI.
 WORKER_PS = r"""
 $ErrorActionPreference='Stop'
@@ -437,6 +440,31 @@ try {
     while ($true) {
         try {$req=Read-Request} catch [IO.EndOfStreamException] {break}
         if ($req.op -eq 'close') {Reply @{ok=$true};break}
+        if ($req.op -in @('vm_status','vm_start','vm_pause','vm_save')) {
+            try {
+                # Exact configured name, never a caller-controlled wildcard or script.
+                $target=Get-VM -Name ([System.Management.Automation.WildcardPattern]::Escape($vm)) -ErrorAction Stop
+                if (@($target).Count -ne 1 -or $target.Name -ne $vm) {throw 'Configured VM not found'}
+                switch ($req.op) {
+                    'vm_start' {
+                        if ($target.State -eq 'Paused') {Resume-VM -VM $target -ErrorAction Stop}
+                        elseif ($target.State -in @('Off','Saved')) {Start-VM -VM $target -ErrorAction Stop}
+                        elseif ($target.State -ne 'Running') {throw 'VM cannot start from its current state'}
+                    }
+                    'vm_pause' {
+                        if ($target.State -ne 'Running') {throw 'Only a running VM can be paused'}
+                        Suspend-VM -VM $target -ErrorAction Stop
+                    }
+                    'vm_save' {
+                        if ($target.State -notin @('Running','Paused')) {throw 'Only a running or paused VM can be saved'}
+                        Save-VM -VM $target -ErrorAction Stop
+                    }
+                }
+                $target=Get-VM -Id $target.Id -ErrorAction Stop
+                Reply @{ok=$true;state=[string]$target.State;memory=[long]$target.MemoryAssigned}
+            } catch {Reply @{ok=$false;error=$_.Exception.Message}}
+            continue
+        }
         if ($req.op -notin @('send','retrieve')) {throw 'Unsupported operation'}
         $send=$req.op -eq 'send'
         $guest=[string]$req.guest
@@ -538,6 +566,20 @@ def read_frame(stream):
 class TransferError(RuntimeError):
     """A transfer failed but the worker's request channel remains usable."""
 
+def encode_worker(script):
+    # Compress the fixed, locally constructed script before encoding it for
+    # PowerShell. Nested Start-Process commands must fit the Windows command line.
+    payload = base64.b64encode(gzip.compress(script.encode("utf-8"))).decode("ascii")
+    bootstrap = (
+        "$m=[IO.MemoryStream]::new([Convert]::FromBase64String('" + payload + "'));"
+        "$g=[IO.Compression.GZipStream]::new($m,[IO.Compression.CompressionMode]::Decompress);"
+        "$r=[IO.StreamReader]::new($g,[Text.Encoding]::UTF8);"
+        "$s=$r.ReadToEnd();$r.Dispose();$m.Dispose();"
+        ". ([ScriptBlock]::Create($s))"
+    )
+    return base64.b64encode(bootstrap.encode("utf-16le")).decode("ascii")
+
+
 class PersistentTransfer:
     def __init__(self, show_console=False):
         self.show_console = show_console
@@ -546,7 +588,6 @@ class PersistentTransfer:
         self.vm = None
 
     def start_worker(self, vm):
-        import base64
         import time
         import uuid
         if self.pipe is not None and self.vm == vm:
@@ -564,7 +605,7 @@ class PersistentTransfer:
                   + WORKER_PS.replace("__UNPACK__", UNPACK_REMOTE)
                     .replace("__PACK__", PACK_REMOTE)
                     .replace("__LIMITS__", f"{MAX_SINGLE},{MAX_TOTAL},{MAX_FILES}"))
-        encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+        encoded = encode_worker(script)
         if len(encoded) > 29000:
             raise ValueError("Worker command too long")
         window_style = "Normal" if self.show_console else "Hidden"
@@ -593,6 +634,24 @@ class PersistentTransfer:
             if not ready.get("ok"):
                 raise RuntimeError("PowerShell worker initialization failed")
             self.vm = vm
+        except Exception:
+            self.abort()
+            raise
+
+    def vm_control(self, vm, op):
+        if op not in ("vm_status", "vm_start", "vm_pause", "vm_save"):
+            raise ValueError("Unsupported VM operation")
+        self.start_worker(vm)
+        try:
+            write_frame(self.pipe, {"op": op})
+            reply = read_frame(self.pipe)
+            if not reply.get("ok"):
+                raise TransferError(reply.get("error", "VM operation failed"))
+            if not isinstance(reply.get("state"), str) or type(reply.get("memory")) is not int or reply["memory"] < 0:
+                raise ValueError("Invalid VM status response")
+            return reply["state"], reply["memory"]
+        except TransferError:
+            raise
         except Exception:
             self.abort()
             raise
@@ -872,7 +931,7 @@ class App:
         self.worker=PersistentTransfer(self.settings["show_worker_console"])
         self.filters={d:tk.BooleanVar(value=d!="=") for d in ("→","←","=","≠")}
         self.win.protocol("WM_DELETE_WINDOW",self.on_close)
-        win.title("Agent Airlock 0.7")
+        win.title("Agent Airlock 0.8")
         win.geometry("1320x740")
         win.minsize(800,520)
         self.palette=apply_theme(win,self.settings["theme"])
@@ -889,6 +948,7 @@ class App:
         self.hardware=HardwareMonitor(win,hardware)
         tabs=ttk.Notebook(win);tabs.pack(fill="both",expand=True,padx=8,pady=(0,8))
         sync=ttk.Frame(tabs);tabs.add(sync,text="File synchronization")
+        control=ttk.Frame(tabs);tabs.add(control,text="Control")
         proxy=ttk.Frame(tabs);tabs.add(proxy,text="Proxy monitor")
         docs=ttk.Frame(tabs);tabs.add(docs,text="Documentation")
         top=ttk.Frame(sync,padding=10);top.pack(fill="x")
@@ -940,6 +1000,10 @@ class App:
         self.clear()
         self.proxy=ProxyPanel(win,proxy,self.proxy_status,self.settings,self.persist_settings,self.gateways["network"])
         self.docs=DocumentationPanel(win,docs,self.settings,self.persist_settings,self.gateways,self.persist_documentation)
+        self.control=ControlPanel(win,control,self.worker,lambda:self.config["vm"],self.controls,
+                                  lambda:self.busy,self.gateways["network"]["ollama_port"])
+        tabs.bind("<<NotebookTabChanged>>",lambda e:self.control.on_tab()
+                  if tabs.select()==str(control) else None)
     def persist_settings(self):
         try:save_settings(self.settings)
         except OSError as e:messagebox.showerror("Preferences",str(e))
@@ -970,6 +1034,7 @@ class App:
         if self.busy:
             messagebox.showinfo("Transfer running","Wait for the current operation to finish before closing.")
             return
+        self.control.close()
         self.hardware.close()
         self.docs.close()
         self.proxy.close()
@@ -994,11 +1059,13 @@ class App:
             self.combo.configure(values=list(c["projects"]))
             if self.project.get() not in c["projects"]:self.project.set(next(iter(c["projects"])))
             self.clear()
+            self.control.reset_vm()
         except Exception as e:messagebox.showerror("Config error",str(e))
     def controls(self,busy):
         self.busy=busy
         for b in self.buttons:b.configure(state="disabled" if busy else "normal")
         self.combo.configure(state="disabled" if busy else "readonly")
+        if hasattr(self,"control"):self.control.update_buttons()
     def enabled(self):
         return {key for key,v in self.filters.items() if v.get()}
     def refresh(self):
