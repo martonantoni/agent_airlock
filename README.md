@@ -396,12 +396,23 @@ Start with a disposable project before using your real repository.
 
 The runtime launchers start independent, normal-user host consoles; they are
 not elevated or started automatically. By default Strata runs
-`strata.exe launch` and Ollama runs `ollama.exe serve` (bound to the configured
+`strata launch` and Ollama runs `ollama.exe serve` (bound to the configured
 host loopback Ollama port). Use **Edit runtime commands** to create/edit the
 local, ignored `config/runtimes.json`. Commands are JSON argument arrays
-(the first entry must resolve to a Windows .exe), with an optional absolute
-`cwd`. Environment-variable references such as `%LOCALAPPDATA%` are expanded.
-The settings are read again each time a launcher is used.
+(the first entry must resolve to a Windows .exe, .cmd or .bat), with an
+optional absolute `cwd`. Environment-variable references such as
+`%LOCALAPPDATA%` are expanded. Batch launchers run through the system cmd.exe
+with quoted arguments; shell expansion/control characters and double quotes
+in the expanded arguments are not supported. An existing default
+`strata.exe` entry falls back to `strata` if the executable is not found.
+If Strata is not on Airlock's PATH, use its full path, for example:
+
+    "Strata": {
+      "command": ["%LOCALAPPDATA%/Strata/terminal/current/bin/strata.cmd", "launch"]
+    }
+
+The settings are read again each time a launcher is used. Restart Airlock
+after changing PATH so that it inherits the updated environment.
 
 For a standalone llama.cpp server, fill in its command, for example:
 

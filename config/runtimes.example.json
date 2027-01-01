@@ -1,0 +1,5 @@
+{
+  "Strata": {"command": ["strata", "launch"]},
+  "Ollama": {"command": ["ollama.exe", "serve"]},
+  "llama.cpp": {"command": []}
+}

@@ -12,7 +12,7 @@ from airlock_config import ROOT, read_json, save_json
 
 RUNTIMES = ROOT / "config" / "runtimes.json"
 DEFAULT_RUNTIMES = {
-    "Strata": {"command": ["strata.exe", "launch"]},
+    "Strata": {"command": ["strata", "launch"]},
     "Ollama": {"command": ["ollama.exe", "serve"]},
     "llama.cpp": {"command": []},
 }
@@ -36,8 +36,12 @@ def runtime_command(profile):
     if not command:
         raise ValueError("Configure this runtime's command first")
     exe = shutil.which(os.path.expanduser(command[0]))
-    if exe is None or Path(exe).suffix.lower() != ".exe":
-        raise ValueError(f"Cannot find Windows executable: {command[0]}. Configure the full .exe path.")
+    # v0.8 generated "strata.exe" even for installations using strata.cmd.
+    if exe is None and command[0].lower() == "strata.exe":
+        exe = shutil.which("strata")
+    if exe is None or Path(exe).suffix.lower() not in (".exe", ".cmd", ".bat"):
+        raise ValueError(f"Cannot find Windows launcher: {command[0]}. "
+                         "Configure the full .exe, .cmd or .bat path.")
     command[0] = os.path.abspath(exe)
     cwd = profile.get("cwd")
     if cwd:
@@ -51,10 +55,25 @@ def launch_runtime(name, profile, ollama_port):
     env = os.environ.copy()
     if name == "Ollama":
         env["OLLAMA_HOST"] = f"127.0.0.1:{ollama_port}"
-    # A visible, independent console allows interactive setup and Ctrl+C.
-    # No shell, elevation, or inherited transfer-worker handles.
+    # Batch files require cmd.exe. Quote each argument for its parser and
+    # reject expansion/control characters rather than treating config as code.
+    options = {}
+    if Path(command[0]).suffix.lower() in (".cmd", ".bat"):
+        if any(any(c in arg for c in '"%!^&|<>\r\n\0') for arg in command):
+            raise ValueError("Batch launcher paths and arguments must not contain "
+                             "CMD expansion/control characters or double quotes.")
+        system_root = env.get("SYSTEMROOT")
+        if not system_root:
+            raise ValueError("Cannot locate cmd.exe: SystemRoot is not set")
+        cmd_exe = os.path.join(system_root, "System32", "cmd.exe")
+        quoted = " ".join(f'"{arg}"' for arg in command)
+        command = f'"{cmd_exe}" /d /v:off /s /c "{quoted}"'
+        options["executable"] = cmd_exe
+    # An independent normal-user console allows interactive setup and Ctrl+C.
+    # Native executables still launch directly, with no shell or elevation.
     return subprocess.Popen(command, cwd=cwd, env=env, shell=False,
-                            close_fds=True, creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+                            close_fds=True, creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+                            **options)
 
 def vm_actions(state):
     return {"vm_start": state in ("Off", "Saved", "Paused"),
