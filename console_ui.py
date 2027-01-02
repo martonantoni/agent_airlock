@@ -43,8 +43,12 @@ def apply_theme(win, theme):
     style.configure("TCombobox",fieldbackground=p["field"],background=p["panel"],arrowcolor=p["fg"])
     style.map("TCombobox",fieldbackground=[("readonly",p["field"])],foreground=[("readonly",p["fg"])])
     style.configure("TNotebook",background=p["bg"],borderwidth=0)
-    style.configure("TNotebook.Tab",background=p["panel"],padding=(15,8))
-    style.map("TNotebook.Tab",background=[("selected",p["selection"]),("active",p["selection"])])
+    style.configure("TNotebook.Tab",background=p["panel"],padding=(15,8),
+                    font=("Segoe UI",10))
+    # Clam supplies its own smaller padding for selected tabs unless overridden.
+    style.map("TNotebook.Tab",background=[("selected",p["selection"]),("active",p["selection"])],
+              padding=[("selected",(15,8))],
+              font=[("selected",("Segoe UI",10,"bold"))])
     style.configure("Treeview",background=p["field"],fieldbackground=p["field"],
                     foreground=p["fg"],rowheight=25,bordercolor=p["border"])
     style.configure("Treeview.Heading",background=p["panel"],foreground=p["fg"],padding=(5,6))
